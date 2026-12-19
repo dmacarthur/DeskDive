@@ -121,6 +121,7 @@ fn printed_mcp_config_keeps_no_capture_exclusion() {
         .args(["--no-capture-exclusion", "mcp", "--print-config"])
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DESKDIVE_SESSION")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));

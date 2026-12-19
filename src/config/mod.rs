@@ -240,10 +240,6 @@ pub enum HudStyle {
     TrayOnly,
 }
 
-fn capture_exclusion_enabled() -> bool {
-    true
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiSettings {
@@ -256,7 +252,6 @@ pub struct UiSettings {
     pub onboarding_completed: bool,
     /// Windows only. `false` keeps the default display affinity so remote
     /// desktop viewers such as Splashtop can show the HUD.
-    #[serde(default = "capture_exclusion_enabled")]
     pub capture_exclusion: bool,
 }
 

@@ -89,9 +89,10 @@ Under `[ui]`:
 - `hud_style`: `"pill"`, `"companion"`, `"tray_only"`
 - `hud_anchor`: `"top_left"`, `"top_right"`, `"middle_left"`, `"middle_right"`, `"bottom_left"`, `"bottom_right"`
 - `hud_scale`: `0.5` to `3.0`
-- `capture_exclusion`: `true` (default) or `false`. Windows only. With `true`, DeskDive excludes the HUD from screen capture, so screen capture tools do not record it. Remote desktop viewers that show a capture of the screen (for example Splashtop, or any tool that uses the desktop capture API) then cannot show the HUD either. Set it to `false` to keep the desktop HUD visible to those viewers. DeskDive then hides the HUD while it captures the screen for itself.
+- `capture_exclusion`: `true` (default) or `false`. Windows only. With `true`, DeskDive asks Windows to exclude the HUD from screen capture (`WDA_EXCLUDEFROMCAPTURE`), and DeskDive hides the HUD while it captures the screen for itself. This uses the Win32 `SetWindowDisplayAffinity` API. That API has OS-level limits: it needs Windows 10 version 2004 or later, and some capture tools or capture methods may still record the HUD. Test your capture tool if you need a guarantee. With `false`, the HUD keeps the default display affinity, so remote desktop viewers that capture the screen (for example Splashtop) can show the HUD. DeskDive then hides the HUD while it captures the screen for itself.
+- The `capture_exclusion` setting belongs to the process that owns the HUD. It takes effect when that process starts. If a daemon is already running, restart it (for example with `deskdive daemon stop` and `deskdive daemon start`). An attached `deskdive mcp` or `deskdive run` session uses the existing daemon's HUD setting, so restart the daemon to apply a change.
 
-These preferences can be changed persistently in `deskdive ui` (`4 System`) or by editing `deskdive.toml`, and temporarily overridden per command via `--locale`, `--hud-style`, `--hud-anchor`, `--hud-scale`, `--skin`, and on Windows `--no-capture-exclusion`.
+These preferences can be changed persistently in `deskdive ui` (`4 System`) or by editing `deskdive.toml`, and temporarily overridden per command via `--locale`, `--hud-style`, `--hud-anchor`, `--hud-scale`, and `--skin`. `capture_exclusion` is not in the `deskdive ui` System view; set it in `deskdive.toml`, or override it per command on Windows with `--no-capture-exclusion`.
 
 ## Upgrading from v0.3
 

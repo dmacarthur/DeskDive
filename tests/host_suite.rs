@@ -2,24 +2,33 @@
 pub mod support;
 
 use deskdive::{
+    bench,
     config::AppConfig,
     control::{
         Action, ActionBlock, ActionBlockStep, BlockOutcome, ClaimError, DesktopClaim,
         ExecutionMode, GrantOwner, SessionResetOutcome, SessionState, Update,
     },
     daemon::{DaemonIpc, DaemonServer, IpcRequest, IpcResponse, LocalIpcClient, spawn_ipc_server},
-    desktop::Rect,
+    desktop::{
+        Capabilities, CaptureRequest, DesktopBackend, DesktopError, InputEvent, Observation,
+        Primitive, Receipt, Rect,
+    },
     host::{Assessment, Host, HostError, IpcHost, LocalHost, Rejection, SubmissionOutcome},
-    models::Verdict,
-    overlay::FakeOverlay,
+    models::{
+        Brain, BrainEvent, BrainInput, Ctx, Input, ModelBundle, ModelCapabilities, NoopDecider,
+        Output, Verdict,
+    },
+    overlay::{FakeOverlay, Overlay, OverlayError, OverlayEvent, PresentationSlot},
     telemetry::JsonlLedger,
 };
+use futures::{StreamExt, future::BoxFuture, stream::BoxStream};
 use std::{
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
 use support::{Harness, envelope};
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -520,6 +529,189 @@ async fn attached_clients_share_the_resident_session_even_headless() {
     );
     server.cancellation_token().cancel();
     task.await.unwrap().unwrap();
+}
+
+struct SilentBrain;
+
+impl Brain for SilentBrain {
+    fn open(&self, _: Ctx, _: Input<BrainInput>) -> Output<BrainEvent> {
+        futures::stream::empty().boxed()
+    }
+}
+
+#[derive(Clone)]
+struct RecordingOverlay {
+    slot: PresentationSlot,
+    trace: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl Overlay for RecordingOverlay {
+    fn presentation_slot(&self) -> &PresentationSlot {
+        &self.slot
+    }
+
+    fn present(&self, _: deskdive::overlay::Scene) -> BoxFuture<'_, Result<(), OverlayError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn events(&self) -> BoxStream<'static, Result<OverlayEvent, OverlayError>> {
+        Box::pin(futures::stream::pending())
+    }
+
+    fn hide_for_capture(&self) -> BoxFuture<'_, Result<(), OverlayError>> {
+        self.trace.lock().unwrap().push("hide");
+        Box::pin(async { Ok(()) })
+    }
+
+    fn restore_after_capture(&self) -> BoxFuture<'_, Result<(), OverlayError>> {
+        self.trace.lock().unwrap().push("restore");
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct TracingDesktop {
+    inner: Arc<Harness>,
+    trace: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl DesktopBackend for TracingDesktop {
+    fn observe(&self, request: CaptureRequest) -> BoxFuture<'_, Result<Observation, DesktopError>> {
+        self.trace.lock().unwrap().push("observe");
+        self.inner.observe(request)
+    }
+
+    fn apply(
+        &self,
+        observation_id: u64,
+        primitive: Primitive,
+        token: CancellationToken,
+    ) -> BoxFuture<'_, Result<Receipt, DesktopError>> {
+        self.inner.apply(observation_id, primitive, token)
+    }
+
+    fn events(&self) -> BoxStream<'static, Result<InputEvent, DesktopError>> {
+        DesktopBackend::events(self.inner.as_ref())
+    }
+
+    fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>> {
+        self.inner.release_all_inputs()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
+fn assert_observations_are_coordinated(trace: &[&'static str]) -> usize {
+    let observed = trace.iter().filter(|entry| **entry == "observe").count();
+    assert!(observed > 0, "expected benchmark captures: {trace:?}");
+    assert_eq!(
+        trace.iter().filter(|entry| **entry == "hide").count(),
+        observed,
+        "each capture must hide the HUD: {trace:?}"
+    );
+    assert_eq!(
+        trace.iter().filter(|entry| **entry == "restore").count(),
+        observed,
+        "each capture must restore the HUD: {trace:?}"
+    );
+    for (index, entry) in trace.iter().enumerate() {
+        if *entry == "observe" {
+            assert_eq!(index.checked_sub(1).map(|i| trace[i]), Some("hide"));
+            assert_eq!(trace.get(index + 1), Some(&"restore"));
+        }
+    }
+    observed
+}
+
+#[tokio::test]
+async fn benchmark_capture_through_resident_daemon_hides_and_restores_hud() {
+    let dir = tempfile::tempdir().unwrap();
+    let io = Arc::new(Harness::default());
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let desktop: Arc<dyn DesktopBackend> = Arc::new(TracingDesktop {
+        inner: io.clone(),
+        trace: trace.clone(),
+    });
+    let overlay: Arc<dyn Overlay> = Arc::new(RecordingOverlay {
+        slot: PresentationSlot::default(),
+        trace: trace.clone(),
+    });
+    let mut app = AppConfig::default();
+    app.ui.capture_exclusion = false;
+    let speech: Arc<dyn deskdive::models::Speech> = io.clone();
+    let motor: Arc<dyn deskdive::models::Motor> = io.clone();
+    let verify: Arc<dyn deskdive::models::Verify> = io.clone();
+    let models = ModelBundle {
+        decider: Arc::new(NoopDecider),
+        speech,
+        brain: Arc::new(SilentBrain),
+        motor,
+        verify,
+        capabilities: ModelCapabilities::default(),
+    };
+    let control = deskdive::control::start_control(
+        support::config(),
+        desktop.clone(),
+        overlay.clone(),
+        None,
+        models.clone(),
+    )
+    .await
+    .unwrap();
+    let server = DaemonServer::new(
+        control,
+        overlay,
+        dir.path().join("settings.toml"),
+        &app,
+        JsonlLedger::new(dir.path().join("ledger")).unwrap(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    let endpoint = {
+        let path = dir.path().join("run/host.sock");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        path
+    };
+    #[cfg(windows)]
+    let endpoint =
+        std::path::PathBuf::from(format!(r"\\.\pipe\deskdive-test-{}", uuid::Uuid::new_v4()));
+    let client = Arc::new(LocalIpcClient::new(endpoint.clone()));
+    let listener = spawn_ipc_server(endpoint, server.clone()).unwrap();
+    let remote = IpcHost::attach(client).await.unwrap().unwrap();
+    let request = CaptureRequest::default();
+
+    // Observe-only benchmark (the CLI `bench --output` path) must route capture
+    // through the resident HUD owner instead of calling desktop.observe directly.
+    let passive = dir.path().join("passive");
+    bench::run_benchmarks(
+        &passive,
+        desktop.as_ref(),
+        &models,
+        Some(bench::BenchSession::Passive(&remote, request.clone())),
+    )
+    .await
+    .unwrap();
+    let recorded = trace.lock().unwrap().clone();
+    assert_eq!(assert_observations_are_coordinated(&recorded), 20);
+
+    // An attached GUI benchmark must also use the owner's hide/restore for
+    // both its initial captures and its post-action captures.
+    trace.lock().unwrap().clear();
+    let attached = dir.path().join("attached");
+    bench::run_benchmarks(
+        &attached,
+        desktop.as_ref(),
+        &models,
+        Some(bench::BenchSession::Attached(&remote, request)),
+    )
+    .await
+    .unwrap();
+    let recorded = trace.lock().unwrap().clone();
+    assert!(assert_observations_are_coordinated(&recorded) >= 20);
+
+    server.cancellation_token().cancel();
+    listener.await.unwrap().unwrap();
 }
 
 #[tokio::test]

@@ -947,11 +947,7 @@ async fn execute(mut cli: Cli) -> Result<(), Error> {
     let app = cli_app_config(&cli)?;
     let command = cli.command.take().ok_or("Missing command")?;
     let observe_only = matches!(command, Command::Bench { gui: false, .. });
-    let attached = if observe_only {
-        None
-    } else {
-        IpcHost::attach(Arc::new(LocalIpcClient::connect_default())).await?
-    };
+    let attached = IpcHost::attach(Arc::new(LocalIpcClient::connect_default())).await?;
     if let Some(host) = &attached
         && !matches!(command, Command::Bench { .. })
     {
@@ -999,6 +995,9 @@ async fn execute(mut cli: Cli) -> Result<(), Error> {
             Command::Bench { output, .. } => {
                 let session = match (host, &attached) {
                     (Some(host), _) => bench::BenchSession::Local(host),
+                    (_, Some(remote)) if observe_only => {
+                        bench::BenchSession::Passive(remote, capture)
+                    }
                     (_, Some(remote)) => bench::BenchSession::Attached(remote, capture),
                     _ => bench::BenchSession::Observe(capture),
                 };

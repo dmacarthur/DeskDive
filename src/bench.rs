@@ -22,7 +22,9 @@ use thiserror::Error;
 
 use crate::control::{Action, Envelope, GrantOwner, SessionState, Update};
 use crate::desktop::{CaptureRequest, DesktopBackend, DesktopError, NormPoint, Observation};
-use crate::host::{Assessment, Host, HostError, IpcHost, LocalHost, SubmissionOutcome};
+use crate::host::{
+    Assessment, Host, HostError, HostObservation, IpcHost, LocalHost, SubmissionOutcome,
+};
 use crate::models::{
     Brain, BrainEvent, BrainInput, Check, Ctx, Input, ModelBundle, ModelError, Motor, MotorEvent,
     MotorGoal, MotorStatus, OsPredicate, Target, Verdict, Verify,
@@ -618,17 +620,57 @@ fn gui_tasks() -> impl Iterator<Item = (&'static str, Action)> {
 /// publish an action frame and admit an OS-GUI-20 proposal.
 pub enum BenchSession<'a> {
     Observe(CaptureRequest),
+    /// Observe through the resident daemon without running the GUI script.
+    Passive(&'a IpcHost, CaptureRequest),
     Local(&'a LocalHost),
     Attached(&'a IpcHost, CaptureRequest),
+}
+
+async fn capture_through_host(
+    host: &dyn Host,
+    request: CaptureRequest,
+) -> Result<Observation, BenchError> {
+    let HostObservation {
+        observation_id,
+        bounds,
+        image: bytes,
+        monitors,
+        active_window,
+        pointer,
+    } = host.observe(request, None).await?;
+    let frame = tokio::task::spawn_blocking(move || {
+        image::load_from_memory(&bytes).map(|image| image.to_rgba8())
+    })
+    .await
+    .map_err(|error| {
+        BenchError::Desktop(DesktopError::Backend(format!(
+            "observation decode task failed: {error}"
+        )))
+    })?
+    .map_err(|error| {
+        BenchError::Desktop(DesktopError::Backend(format!(
+            "observation decode failed: {error}"
+        )))
+    })?;
+    Ok(Observation {
+        observation_id,
+        captured_at: tokio::time::Instant::now(),
+        bounds,
+        frame: Arc::new(frame),
+        monitors,
+        active_window,
+        pointer,
+    })
 }
 
 impl BenchSession<'_> {
     async fn capture(&self, desktop: &dyn DesktopBackend) -> Result<Observation, BenchError> {
         match self {
             Self::Local(host) => Ok(host.capture(CaptureRequest::default(), None).await?),
-            Self::Observe(request) | Self::Attached(_, request) => {
-                Ok(desktop.observe(request.clone()).await?)
+            Self::Attached(host, request) | Self::Passive(host, request) => {
+                capture_through_host(*host, request.clone()).await
             }
+            Self::Observe(request) => Ok(desktop.observe(request.clone()).await?),
         }
     }
 }
@@ -704,7 +746,7 @@ async fn measure_gui(
     let host: &dyn Host = match session {
         BenchSession::Local(host) => *host,
         BenchSession::Attached(host, _) => *host,
-        BenchSession::Observe(_) => {
+        BenchSession::Observe(_) | BenchSession::Passive(_, _) => {
             samples.push(Sample::skipped("os_gui_20", "No control session"));
             return Ok(());
         }
