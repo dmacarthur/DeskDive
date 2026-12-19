@@ -128,6 +128,11 @@ pub struct HudOptions {
     pub skin: crate::config::SkinId,
     pub locale: crate::i18n::Locale,
     pub monitor_id: Option<String>,
+    /// Exclude the Windows HUD surfaces from screen capture. When this is
+    /// false the surfaces keep the default display affinity, so remote
+    /// desktop viewers that capture the screen can show the HUD. DeskDive's
+    /// own captures then fall back to hiding the HUD.
+    pub capture_exclusion: bool,
 }
 
 impl Default for HudOptions {
@@ -140,6 +145,7 @@ impl Default for HudOptions {
             skin: crate::config::SkinId::default(),
             locale: crate::i18n::Locale::default(),
             monitor_id: None,
+            capture_exclusion: true,
         }
     }
 }

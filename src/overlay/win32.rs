@@ -394,7 +394,9 @@ pub(super) struct Windows {
 }
 
 impl Windows {
-    pub(super) fn new() -> Result<Self, OverlayError> {
+    /// `capture_exclusion` false keeps the default display affinity so remote
+    /// desktop viewers that capture the screen can show the surfaces.
+    pub(super) fn new(capture_exclusion: bool) -> Result<Self, OverlayError> {
         let pixels = PhysicalPixels::enter().map_err(backend)?;
         unsafe {
             let class = WNDCLASSW {
@@ -419,9 +421,10 @@ impl Windows {
                 return Err(backend(io::Error::last_os_error()));
             }
         }
-        let excluded = exclude_from_capture(canvas.hwnd)
-            & exclude_from_capture(pill.hwnd)
-            & exclude_from_capture(panel.hwnd);
+        let excluded = capture_exclusion
+            && exclude_from_capture(canvas.hwnd)
+                & exclude_from_capture(pill.hwnd)
+                & exclude_from_capture(panel.hwnd);
         PENDING.with_borrow_mut(|s| {
             s.pill = pill.hwnd;
             s.panel = panel.hwnd;
@@ -661,8 +664,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn capture_exclusion_off_keeps_the_default_display_affinity() {
+        let windows = Windows::new(false).unwrap();
+        assert!(!windows.capture_excluded().unwrap());
+        assert_eq!(windows.capture_strategy().unwrap(), CaptureStrategy::Hide);
+        for hwnd in [windows.canvas.hwnd, windows.pill.hwnd, windows.panel.hwnd] {
+            let mut affinity = !WDA_NONE;
+            assert_ne!(unsafe { GetWindowDisplayAffinity(hwnd, &mut affinity) }, 0);
+            assert_eq!(affinity, WDA_NONE);
+        }
+    }
+
+    #[test]
     fn mouse_up_finishes_drag_before_capture_change() {
-        let windows = Windows::new().unwrap();
+        let windows = Windows::new(true).unwrap();
         let hwnd = windows.pill.hwnd;
         unsafe {
             SetCapture(hwnd);

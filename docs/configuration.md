@@ -89,8 +89,9 @@ Under `[ui]`:
 - `hud_style`: `"pill"`, `"companion"`, `"tray_only"`
 - `hud_anchor`: `"top_left"`, `"top_right"`, `"middle_left"`, `"middle_right"`, `"bottom_left"`, `"bottom_right"`
 - `hud_scale`: `0.5` to `3.0`
+- `capture_exclusion`: `true` (default) or `false`. Windows only. With `true`, DeskDive excludes the HUD from screen capture, so screen capture tools do not record it. Remote desktop viewers that show a capture of the screen (for example Splashtop, or any tool that uses the desktop capture API) then cannot show the HUD either. Set it to `false` to keep the desktop HUD visible to those viewers. DeskDive then hides the HUD while it captures the screen for itself.
 
-These preferences can be changed persistently in `deskdive ui` (`4 System`) or by editing `deskdive.toml`, and temporarily overridden per command via `--locale`, `--hud-style`, `--hud-anchor`, `--hud-scale`, and `--skin`.
+These preferences can be changed persistently in `deskdive ui` (`4 System`) or by editing `deskdive.toml`, and temporarily overridden per command via `--locale`, `--hud-style`, `--hud-anchor`, `--hud-scale`, `--skin`, and on Windows `--no-capture-exclusion`.
 
 ## Upgrading from v0.3
 

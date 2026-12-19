@@ -35,7 +35,8 @@ const LAYOUT_SETTLE: Duration = Duration::from_millis(250);
 pub(super) use super::{DrawUpdate, Surfaces};
 
 mod platform;
-pub(super) use platform::*;
+#[cfg(any(test, target_os = "macos"))]
+pub(super) use platform::{appkit_event_instant, appkit_physical_click};
 mod chrome;
 use super::panel::QuickPanel;
 use crate::{
@@ -173,7 +174,8 @@ impl NativeOverlay {
     }
 
     pub fn with_options(options: HudOptions) -> ResultOf<Self> {
-        Self::start(Windows::new, options)
+        let capture_exclusion = options.capture_exclusion;
+        Self::start(move || platform::create(capture_exclusion), options)
     }
 
     #[cfg(all(target_os = "linux", feature = "wayland"))]

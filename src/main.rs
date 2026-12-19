@@ -365,6 +365,7 @@ struct LocalDaemonProcess {
     skin: Option<deskdive::config::SkinId>,
     hud_top_offset: u32,
     hud_scale: Option<f32>,
+    no_capture_exclusion: bool,
     #[cfg(target_os = "linux")]
     session: Option<deskdive::session::Session>,
     hud: overlay::HudOptions,
@@ -382,6 +383,7 @@ impl LocalDaemonProcess {
             skin: cli.skin.clone(),
             hud_top_offset: cli.hud_top_offset,
             hud_scale: cli.hud_scale,
+            no_capture_exclusion: cli.no_capture_exclusion,
             #[cfg(target_os = "linux")]
             session: cli.session,
             hud: cli.hud_options(&app),
@@ -474,6 +476,9 @@ impl DaemonProcess for LocalDaemonProcess {
         }
         if let Some(scale) = self.hud_scale {
             cmd.args(["--hud-scale", &scale.to_string()]);
+        }
+        if self.no_capture_exclusion {
+            cmd.arg("--no-capture-exclusion");
         }
         #[cfg(target_os = "linux")]
         if let Some(session) = self.session {
@@ -1118,6 +1123,9 @@ fn dispatch(mut cli: Cli) -> Result<(), Error> {
                 PathBuf::from("--hud-scale"),
                 PathBuf::from(scale.to_string()),
             ]);
+        }
+        if cli.no_capture_exclusion {
+            command.push(PathBuf::from("--no-capture-exclusion"));
         }
         let config = serde_json::json!({"mcp":{"servers":{"deskdive":{
             "type":"local", "command":serde_json::to_value(command)?

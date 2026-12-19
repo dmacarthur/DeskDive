@@ -113,6 +113,23 @@ fn printed_mcp_config_keeps_the_hud_top_offset() {
     assert_eq!(command[1..], ["mcp", "--hud-top-offset", "72"]);
 }
 
+/// The MCP client starts the server later, from its own environment. The
+/// capture-exclusion choice must travel in the printed command.
+#[test]
+fn printed_mcp_config_keeps_no_capture_exclusion() {
+    let output = Command::new(BIN)
+        .args(["--no-capture-exclusion", "mcp", "--print-config"])
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let config: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let command: Vec<String> =
+        serde_json::from_value(config["mcp"]["servers"]["deskdive"]["command"].clone()).unwrap();
+    assert_eq!(command[1..], ["mcp", "--no-capture-exclusion"]);
+}
+
 /// The MCP client starts the server later, from its own environment. What was
 /// chosen when the config was printed has to be in the command it prints.
 #[cfg(target_os = "linux")]
@@ -1947,7 +1964,22 @@ mod terminal_contracts {
         let hud = cli.hud_options(&AppConfig::default());
         assert_eq!(hud.scale, Some(1.5));
         assert_eq!(hud.top_offset, 21);
+        assert!(hud.capture_exclusion);
         assert!(Cli::try_parse_from(["deskdive", "--hud-scale", "NaN"]).is_err());
+        // The config can turn capture exclusion off; the flag does the same and
+        // wins over the config.
+        let off =
+            AppConfig::from_toml_str("version = 1\n[routing]\n[ui]\ncapture_exclusion = false\n")
+                .unwrap();
+        assert!(
+            !Cli::try_parse_from(["deskdive", "mcp"])
+                .unwrap()
+                .hud_options(&off)
+                .capture_exclusion
+        );
+        let flag = Cli::try_parse_from(["deskdive", "--no-capture-exclusion", "mcp"]).unwrap();
+        assert!(!flag.hud_options(&AppConfig::default()).capture_exclusion);
+        assert!(!flag.hud_options(&off).capture_exclusion);
         for (i, o) in [(true, false), (false, true), (false, false)] {
             assert_eq!(decide_bare_launch(i, o), BareLaunchAction::Usage);
         }

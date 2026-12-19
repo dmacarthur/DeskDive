@@ -20,7 +20,7 @@ Run `deskdive ui` in any terminal (works locally and over SSH):
 
 ## 2. Full CLI reference (18 commands)
 
-Every command accepts `--json` for scripting and agent callers, plus `--config <TOML>`, `--locale`, `--hud-style`, `--hud-anchor`, `--hud-scale`, `--skin`, and `--session <wayland|x11>`.
+Every command accepts `--json` for scripting and agent callers, plus `--config <TOML>`, `--locale`, `--hud-style`, `--hud-anchor`, `--hud-scale`, `--skin`, `--session <wayland|x11>`, and (Windows only) `--no-capture-exclusion`. `--no-capture-exclusion` keeps the desktop HUD visible to remote desktop viewers such as Splashtop; DeskDive hides the HUD while it captures the screen itself. The same setting is `[ui] capture_exclusion = false` in `deskdive.toml`.
 
 | Group | Commands | Purpose |
 | --- | --- | --- |

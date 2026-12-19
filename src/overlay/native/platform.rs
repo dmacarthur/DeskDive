@@ -53,6 +53,20 @@ pub(in crate::overlay) use win32::Windows;
 #[cfg(target_os = "linux")]
 pub(in crate::overlay) use x11::Windows;
 
+/// Create the platform HUD surfaces for one overlay. Only Windows can turn
+/// capture exclusion off; the other backends ignore the setting.
+pub(super) fn create(capture_exclusion: bool) -> ResultOf<Windows> {
+    #[cfg(target_os = "windows")]
+    {
+        Windows::new(capture_exclusion)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = capture_exclusion;
+        Windows::new()
+    }
+}
+
 pub(super) fn install<S: Surfaces>(
     _windows: &mut S,
     _weak: std::sync::Weak<mpsc::Sender<Request>>,

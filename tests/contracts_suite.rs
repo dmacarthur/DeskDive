@@ -160,6 +160,7 @@ fn v1_settings_default_safely_and_round_trip_named_routes() {
     assert_eq!(base.control.max_session_micro_usd, None);
     assert_eq!(base.ui.skin.as_str(), "default");
     assert!(!base.ui.onboarding_completed);
+    assert!(base.ui.capture_exclusion);
     assert!(!base.memory.enabled && base.uplinks.is_empty());
     assert_eq!(base.memory.profile.as_str(), "default");
 
@@ -180,6 +181,7 @@ fn v1_settings_default_safely_and_round_trip_named_routes() {
         hud_style = "tray-only"
         motion_trail = true
         onboarding_completed = true
+        capture_exclusion = false
         [memory]
         enabled = true
         profile = "project-1"
@@ -217,6 +219,7 @@ fn v1_settings_default_safely_and_round_trip_named_routes() {
     assert_eq!(config.control.max_session_micro_usd, Some(10_000_000));
     assert_eq!(config.memory.profile.as_str(), "project-1");
     assert!(config.ui.motion_trail && config.ui.onboarding_completed);
+    assert!(!config.ui.capture_exclusion);
     assert_eq!(config.uplinks["editor"].kind, UplinkKind::Acp);
     assert!(!config.uplinks["editor"].enabled);
     let runtime = deskdive::control::ControlConfig::from(&config.control);

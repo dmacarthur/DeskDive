@@ -681,6 +681,9 @@ fn command(path: Option<&Path>, hud: &HudOptions, session: Option<&str>) -> io::
     if let Some(scale) = hud.scale {
         cmd.args(["--hud-scale", &scale.to_string()]);
     }
+    if !hud.capture_exclusion {
+        cmd.arg("--no-capture-exclusion");
+    }
     if let Some(session) = session {
         cmd.args(["--session", session]);
     }
