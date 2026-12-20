@@ -67,4 +67,9 @@ pub struct DaemonStatus {
     pub permission_pending: bool,
     #[serde(default)]
     pub instance: Option<InstanceMetadata>,
+    /// Whether the desktop excludes the HUD from screen capture, so the HUD
+    /// stays visible while DeskDive captures. False means the daemon hides the
+    /// HUD around each capture. None for older daemons.
+    #[serde(default)]
+    pub capture_excluded: Option<bool>,
 }

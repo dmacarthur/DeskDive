@@ -993,12 +993,23 @@ async fn execute(mut cli: Cli) -> Result<(), Error> {
                 interactive::run(host.unwrap().control(), prompt).await?;
             }
             Command::Bench { output, .. } => {
+                // Passive sampling is coordinated only with a Windows daemon
+                // whose HUD keeps capture exclusion off. Other daemons are not
+                // used: they may drive a different display, and a HUD with
+                // capture exclusion on keeps itself out of captures.
+                let coordinated = if observe_only && let Some(remote) = &attached {
+                    bench::resident_coordinates_capture(&remote.resident_status().await?)
+                } else {
+                    false
+                };
                 let session = match (host, &attached) {
                     (Some(host), _) => bench::BenchSession::Local(host),
-                    (_, Some(remote)) if observe_only => {
+                    (_, Some(remote)) if coordinated => {
                         bench::BenchSession::Passive(remote, capture)
                     }
-                    (_, Some(remote)) => bench::BenchSession::Attached(remote, capture),
+                    (_, Some(remote)) if !observe_only => {
+                        bench::BenchSession::Attached(remote, capture)
+                    }
                     _ => bench::BenchSession::Observe(capture),
                 };
                 bench::run_benchmarks(&output, &*desktop, &models, Some(session)).await?;

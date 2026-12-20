@@ -10,8 +10,8 @@ use deskdive::{
     },
     daemon::{DaemonIpc, DaemonServer, IpcRequest, IpcResponse, LocalIpcClient, spawn_ipc_server},
     desktop::{
-        Capabilities, CaptureRequest, DesktopBackend, DesktopError, InputEvent, Observation,
-        Primitive, Receipt, Rect,
+        Capabilities, CaptureRequest, DesktopBackend, DesktopError, InputEvent, NormPoint,
+        Observation, PointerState, Primitive, Receipt, Rect,
     },
     host::{Assessment, Host, HostError, IpcHost, LocalHost, Rejection, SubmissionOutcome},
     models::{
@@ -572,12 +572,24 @@ impl Overlay for RecordingOverlay {
 struct TracingDesktop {
     inner: Arc<Harness>,
     trace: Arc<Mutex<Vec<&'static str>>>,
+    pointer: Mutex<Option<NormPoint>>,
 }
 
 impl DesktopBackend for TracingDesktop {
     fn observe(&self, request: CaptureRequest) -> BoxFuture<'_, Result<Observation, DesktopError>> {
         self.trace.lock().unwrap().push("observe");
-        self.inner.observe(request)
+        let pointer = *self.pointer.lock().unwrap();
+        let inner = self.inner.clone();
+        Box::pin(async move {
+            let mut observation = inner.observe(request).await?;
+            observation.pointer = pointer.map(|point| PointerState {
+                point,
+                left: false,
+                right: false,
+                scroll: 0,
+            });
+            Ok(observation)
+        })
     }
 
     fn apply(
@@ -586,6 +598,9 @@ impl DesktopBackend for TracingDesktop {
         primitive: Primitive,
         token: CancellationToken,
     ) -> BoxFuture<'_, Result<Receipt, DesktopError>> {
+        if let Primitive::Move { point } = &primitive {
+            *self.pointer.lock().unwrap() = Some(*point);
+        }
         self.inner.apply(observation_id, primitive, token)
     }
 
@@ -625,6 +640,48 @@ fn assert_observations_are_coordinated(trace: &[&'static str]) -> usize {
 }
 
 #[tokio::test]
+async fn ipc_observations_preserve_capture_timestamp() {
+    struct Aged;
+    impl DaemonIpc for Aged {
+        fn request(&self, request: IpcRequest) -> BoxFuture<'_, std::io::Result<IpcResponse>> {
+            Box::pin(async move {
+                match request {
+                    IpcRequest::Observe(_) => {
+                        let captured_at_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_millis() as u64
+                            - 300;
+                        Ok(IpcResponse::Observation {
+                            observation_id: 1,
+                            bounds: Rect {
+                                x: 0,
+                                y: 0,
+                                width: 1,
+                                height: 1,
+                            },
+                            image: Vec::new(),
+                            captured_at_ms: Some(captured_at_ms),
+                            monitors: Vec::new(),
+                            active_window: None,
+                            pointer: None,
+                        })
+                    }
+                    _ => unreachable!(),
+                }
+            })
+        }
+    }
+    let host = IpcHost::new(Arc::new(Aged));
+    let view = host.observe(CaptureRequest::default(), None).await.unwrap();
+    assert!(
+        view.captured_at.elapsed() >= Duration::from_millis(250),
+        "capture time must survive IPC: {:?}",
+        view.captured_at.elapsed()
+    );
+}
+
+#[tokio::test]
 async fn benchmark_capture_through_resident_daemon_hides_and_restores_hud() {
     let dir = tempfile::tempdir().unwrap();
     let io = Arc::new(Harness::default());
@@ -632,6 +689,7 @@ async fn benchmark_capture_through_resident_daemon_hides_and_restores_hud() {
     let desktop: Arc<dyn DesktopBackend> = Arc::new(TracingDesktop {
         inner: io.clone(),
         trace: trace.clone(),
+        pointer: Mutex::new(None),
     });
     let overlay: Arc<dyn Overlay> = Arc::new(RecordingOverlay {
         slot: PresentationSlot::default(),
@@ -680,9 +738,20 @@ async fn benchmark_capture_through_resident_daemon_hides_and_restores_hud() {
     let listener = spawn_ipc_server(endpoint, server.clone()).unwrap();
     let remote = IpcHost::attach(client).await.unwrap().unwrap();
     let request = CaptureRequest::default();
+    assert_eq!(
+        remote.resident_status().await.unwrap().capture_excluded,
+        Some(false)
+    );
+
+    // The client holds an action frame before the passive benchmark runs.
+    let client_view = remote.observe(request.clone(), None).await.unwrap();
+    let status = remote.status().await.unwrap();
+    assert_eq!(status.observation_id, Some(client_view.observation_id));
+    let envelope = support::envelope(&status);
 
     // Observe-only benchmark (the CLI `bench --output` path) must route capture
     // through the resident HUD owner instead of calling desktop.observe directly.
+    trace.lock().unwrap().clear();
     let passive = dir.path().join("passive");
     bench::run_benchmarks(
         &passive,
@@ -695,8 +764,29 @@ async fn benchmark_capture_through_resident_daemon_hides_and_restores_hud() {
     let recorded = trace.lock().unwrap().clone();
     assert_eq!(assert_observations_are_coordinated(&recorded), 20);
 
-    // An attached GUI benchmark must also use the owner's hide/restore for
-    // both its initial captures and its post-action captures.
+    // Passive sampling must leave the client's action frame in place, so the
+    // client's next action is not rejected as a stale observation.
+    let after_passive = remote.status().await.unwrap();
+    assert_eq!(
+        after_passive.observation_id,
+        Some(client_view.observation_id)
+    );
+    assert_eq!(after_passive.scene_revision, status.scene_revision);
+    let submitted = remote
+        .submit(
+            Some(GrantOwner::Cli),
+            envelope,
+            Update::Ready(Action::Wait(Duration::from_millis(1))),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(submitted, SubmissionOutcome::Applied { .. }),
+        "client action must use its own frame: {submitted:?}"
+    );
+
+    // An attached GUI benchmark must use the owner's hide/restore for its
+    // initial captures, its pre-action captures and its post-action captures.
     trace.lock().unwrap().clear();
     let attached = dir.path().join("attached");
     bench::run_benchmarks(
@@ -708,7 +798,36 @@ async fn benchmark_capture_through_resident_daemon_hides_and_restores_hud() {
     .await
     .unwrap();
     let recorded = trace.lock().unwrap().clone();
-    assert!(assert_observations_are_coordinated(&recorded) >= 20);
+    // 20 sampling captures, 20 pre-action captures, and for each of the 5
+    // move tasks the owner's post-action frame and the benchmark's own
+    // post-move capture.
+    assert_eq!(assert_observations_are_coordinated(&recorded), 50);
+    let rows: Vec<serde_json::Value> = std::fs::read_to_string(attached.join("samples.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let tasks: Vec<_> = rows
+        .iter()
+        .filter(|row| row["metric"] == "os_gui_20")
+        .collect();
+    assert_eq!(tasks.len(), 20);
+    assert!(
+        tasks.iter().all(|task| task["status"] == "passed"),
+        "all GUI tasks must pass: {tasks:?}"
+    );
+    assert_eq!(
+        tasks.iter().filter(|task| task["task"] == "move").count(),
+        5
+    );
+    let applied_moves = io
+        .applied
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, primitive)| matches!(primitive, Primitive::Move { .. }))
+        .count();
+    assert_eq!(applied_moves, 5, "each GUI move must be applied");
 
     server.cancellation_token().cancel();
     listener.await.unwrap().unwrap();

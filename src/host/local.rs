@@ -41,15 +41,55 @@ impl LocalHost {
             Some(roi) => self.control.observe_roi(request, roi).await,
             None => self.control.observe(request).await,
         }
-        .map_err(|error| match error {
-            ControlError::Blocked(state) => HostError::Blocked(state),
-            other => HostError::Control(other),
-        })
+        .map_err(host_error)
+    }
+
+    /// Capture through the HUD owner for a benchmark. The frame is not
+    /// published as the client's or the session's current observation.
+    pub async fn bench_capture(
+        &self,
+        mut request: CaptureRequest,
+    ) -> Result<HostObservation, HostError> {
+        request.monitor_id = request.monitor_id.or_else(|| self.monitor_id.clone());
+        let obs = self
+            .control
+            .bench_capture(request)
+            .await
+            .map_err(host_error)?;
+        host_observation(obs).await
     }
 
     pub fn control(&self) -> &ControlHandle {
         &self.control
     }
+}
+
+fn host_error(error: ControlError) -> HostError {
+    match error {
+        ControlError::Blocked(state) => HostError::Blocked(state),
+        other => HostError::Control(other),
+    }
+}
+
+async fn host_observation(obs: Observation) -> Result<HostObservation, HostError> {
+    let image = tokio::task::spawn_blocking(move || {
+        let mut bytes = Vec::new();
+        JpegEncoder::new(&mut bytes)
+            .encode_image(obs.frame.as_ref())
+            .map(|_| bytes)
+    })
+    .await
+    .map_err(|_| HostError::Unavailable("capture encode task aborted".into()))?
+    .map_err(|e| HostError::Unavailable(e.to_string()))?;
+    Ok(HostObservation {
+        observation_id: obs.observation_id,
+        captured_at: obs.captured_at,
+        bounds: obs.bounds,
+        image,
+        monitors: obs.monitors,
+        active_window: obs.active_window,
+        pointer: obs.pointer,
+    })
 }
 
 impl Host for LocalHost {
@@ -64,23 +104,7 @@ impl Host for LocalHost {
     ) -> BoxFuture<'_, Result<HostObservation, HostError>> {
         Box::pin(async move {
             let obs = self.capture(request, roi).await?;
-            let image = tokio::task::spawn_blocking(move || {
-                let mut bytes = Vec::new();
-                JpegEncoder::new(&mut bytes)
-                    .encode_image(obs.frame.as_ref())
-                    .map(|_| bytes)
-            })
-            .await
-            .map_err(|_| HostError::Unavailable("capture encode task aborted".into()))?
-            .map_err(|e| HostError::Unavailable(e.to_string()))?;
-            Ok(HostObservation {
-                observation_id: obs.observation_id,
-                bounds: obs.bounds,
-                image,
-                monitors: obs.monitors,
-                active_window: obs.active_window,
-                pointer: obs.pointer,
-            })
+            host_observation(obs).await
         })
     }
 

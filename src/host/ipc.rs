@@ -5,8 +5,8 @@ use futures::{TryFutureExt, future::BoxFuture};
 use super::{Host, HostError, HostObservation, IPC_PROTOCOL_VERSION, SubmissionOutcome};
 use crate::{
     control::{CommandOutcome, ControlStatus, Envelope, GrantOwner, SessionResetOutcome, Update},
-    daemon::{DaemonIpc, IpcRequest, IpcResponse},
-    desktop::{CaptureRequest, Rect},
+    daemon::{DaemonIpc, DaemonStatus, IpcRequest, IpcResponse},
+    desktop::{CaptureRequest, MonitorInfo, PointerState, Rect, WindowInfo},
 };
 
 #[derive(Clone)]
@@ -64,6 +64,58 @@ impl IpcHost {
         }
     }
 
+    /// Full status of the resident daemon, including whether its HUD is
+    /// excluded from screen capture.
+    pub async fn resident_status(&self) -> Result<DaemonStatus, HostError> {
+        match self.request(IpcRequest::Status).await? {
+            IpcResponse::Status(status) => {
+                if status
+                    .instance
+                    .as_ref()
+                    .is_none_or(|i| i.protocol_version != IPC_PROTOCOL_VERSION)
+                {
+                    return Err(HostError::ProtocolMismatch(format!(
+                        "Upgrade daemon to IPC v{IPC_PROTOCOL_VERSION}"
+                    )));
+                }
+                Ok(status)
+            }
+            _ => Err(HostError::Unavailable(
+                "Unexpected IPC status response".into(),
+            )),
+        }
+    }
+
+    /// Capture through the resident HUD owner for a benchmark. Unlike
+    /// `observe`, this does not replace the client's action frame.
+    pub async fn bench_observe(
+        &self,
+        request: CaptureRequest,
+    ) -> Result<HostObservation, HostError> {
+        match self.request(IpcRequest::BenchCapture(request)).await? {
+            IpcResponse::Observation {
+                observation_id,
+                bounds,
+                image,
+                captured_at_ms,
+                monitors,
+                active_window,
+                pointer,
+            } => Ok(observation(
+                observation_id,
+                bounds,
+                image,
+                captured_at_ms,
+                monitors,
+                active_window,
+                pointer,
+            )),
+            _ => Err(HostError::Unavailable(
+                "Unexpected IPC observation response".into(),
+            )),
+        }
+    }
+
     /// Session controls and older v2 daemons only acknowledge acceptance.
     pub async fn command(&self, request: IpcRequest) -> Result<Option<CommandOutcome>, HostError> {
         if !matches!(
@@ -82,26 +134,29 @@ impl IpcHost {
     }
 }
 
+fn observation(
+    observation_id: u64,
+    bounds: Rect,
+    image: Vec<u8>,
+    captured_at_ms: Option<u64>,
+    monitors: Vec<MonitorInfo>,
+    active_window: Option<WindowInfo>,
+    pointer: Option<PointerState>,
+) -> HostObservation {
+    HostObservation {
+        observation_id,
+        captured_at: crate::host::captured_at_from_wall_ms(captured_at_ms),
+        bounds,
+        image,
+        monitors,
+        active_window,
+        pointer,
+    }
+}
+
 impl Host for IpcHost {
     fn status(&self) -> BoxFuture<'_, Result<ControlStatus, HostError>> {
-        Box::pin(async move {
-            match self.request(IpcRequest::Status).await? {
-                IpcResponse::Status(status) => {
-                    if status
-                        .instance
-                        .is_none_or(|i| i.protocol_version != IPC_PROTOCOL_VERSION)
-                    {
-                        return Err(HostError::ProtocolMismatch(format!(
-                            "Upgrade daemon to IPC v{IPC_PROTOCOL_VERSION}"
-                        )));
-                    }
-                    Ok(status.session)
-                }
-                _ => Err(HostError::Unavailable(
-                    "Unexpected IPC status response".into(),
-                )),
-            }
-        })
+        Box::pin(async move { Ok(self.resident_status().await?.session) })
     }
 
     fn observe(
@@ -119,17 +174,19 @@ impl Host for IpcHost {
                     observation_id,
                     bounds,
                     image,
+                    captured_at_ms,
                     monitors,
                     active_window,
                     pointer,
-                } => Ok(HostObservation {
+                } => Ok(observation(
                     observation_id,
                     bounds,
                     image,
+                    captured_at_ms,
                     monitors,
                     active_window,
                     pointer,
-                }),
+                )),
                 _ => Err(HostError::Unavailable(
                     "Unexpected IPC observation response".into(),
                 )),

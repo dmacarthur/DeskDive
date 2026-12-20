@@ -9,7 +9,7 @@ use crate::{
         SessionResetOutcome, SessionResetReason, SessionState,
     },
     desktop::DesktopBackend,
-    host::{Host, HostError, LocalHost},
+    host::{Host, HostError, HostObservation, LocalHost},
     models::{BrainPlan, Catalog, RoutePlan},
     overlay::{
         HudOptions, Overlay,
@@ -72,6 +72,18 @@ impl From<HostError> for Failure {
 }
 
 type Response = Result<IpcResponse, Failure>;
+
+fn observation_response(obs: HostObservation) -> IpcResponse {
+    IpcResponse::Observation {
+        observation_id: obs.observation_id,
+        bounds: obs.bounds,
+        image: obs.image,
+        captured_at_ms: crate::host::wall_ms(obs.captured_at),
+        monitors: obs.monitors,
+        active_window: obs.active_window,
+        pointer: obs.pointer,
+    }
+}
 #[derive(Debug)]
 enum Failure {
     Busy(GrantOwner),
@@ -308,6 +320,7 @@ impl DaemonServer {
             active_jobs: usize::from(job.is_some()),
             permission_pending: job.as_ref().is_some_and(|j| j.pending.is_some()),
             instance: Some(self.instance().clone()),
+            capture_excluded: Some(self.0.overlay.capture_excluded()),
         })
     }
     async fn refresh_panel(&self) {
@@ -415,14 +428,11 @@ impl DaemonServer {
                     _ => None,
                 };
                 let obs = self.0.host.observe(capture.clone(), roi).await?;
-                return Ok(IpcResponse::Observation {
-                    observation_id: obs.observation_id,
-                    bounds: obs.bounds,
-                    image: obs.image,
-                    monitors: obs.monitors,
-                    active_window: obs.active_window,
-                    pointer: obs.pointer,
-                });
+                return Ok(observation_response(obs));
+            }
+            BenchCapture(ref capture) => {
+                let obs = self.0.host.bench_capture(capture.clone()).await?;
+                return Ok(observation_response(obs));
             }
             Submit {
                 envelope,

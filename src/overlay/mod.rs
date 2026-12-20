@@ -608,6 +608,12 @@ pub trait Overlay: Send + Sync {
     fn hud_diagnostics(&self) -> Option<(f32, CaptureStrategy)> {
         None
     }
+    /// Whether the desktop excludes the HUD from screen capture, so DeskDive
+    /// keeps it visible while it captures. False means the overlay hides the
+    /// HUD around each capture.
+    fn capture_excluded(&self) -> bool {
+        false
+    }
 
     fn clear_trusted(&self, _presentation_id: u64) -> BoxFuture<'_, Result<(), OverlayError>> {
         Box::pin(async { Ok(()) })

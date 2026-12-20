@@ -57,8 +57,9 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "FACTOR", value_parser = hud_scale)]
     pub hud_scale: Option<f32>,
 
-    /// Windows only. Keep the HUD visible to remote desktop viewers and screen
-    /// capture tools. DeskDive hides the HUD while it captures the screen.
+    /// Accepted on all platforms; takes effect on Windows. Keep the HUD visible
+    /// to remote desktop viewers and screen capture tools. DeskDive hides the
+    /// HUD while it captures the screen.
     #[arg(long, global = true)]
     pub no_capture_exclusion: bool,
 

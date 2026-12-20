@@ -51,6 +51,7 @@ enum Completion {
         Result<ResultMsg, ControlError>,
     ),
     Observed(Reply<Observation>, Result<Observation, ControlError>),
+    BenchCaptured(Reply<Observation>, Result<Observation, ControlError>),
     Annotated(
         Destination,
         Result<Vec<OverlayShape>, ControlError>,
@@ -373,6 +374,13 @@ impl Owner {
                     }
                     TurnWork::Job(work, completion) => {
                         let work = *work;
+                        // A benchmark capture replies to its caller only. It
+                        // must not publish the frame or change session state.
+                        if let Completion::BenchCaptured(reply, result) = completion {
+                            self.job = None;
+                            let _ = reply.send(result);
+                            continue;
+                        }
                         self.record_work(&work);
                         self.job = None;
                         self.active_command = None;
@@ -469,6 +477,19 @@ impl Owner {
                                 Ok(frame)
                             });
                             (work, Completion::Observed(reply, result))
+                        }));
+                    }
+                    Some(Request::BenchCapture(request, reply)) => {
+                        if blocked(self.status.state) {
+                            let _ = reply.send(Err(ControlError::Blocked(self.status.state)));
+                            continue;
+                        }
+                        // Hide and restore the HUD around the capture, but never
+                        // replace the client's or the session's observation.
+                        let mut work = self.work();
+                        self.job = Some(Box::pin(async move {
+                            let result = work.capture(request).await;
+                            (work, Completion::BenchCaptured(reply, result))
                         }));
                     }
                     None => break,
@@ -999,6 +1020,9 @@ impl Owner {
                 self.finish_step(reply, approval, result);
             }
             Completion::Observed(reply, result) => {
+                let _ = reply.send(result);
+            }
+            Completion::BenchCaptured(reply, result) => {
                 let _ = reply.send(result);
             }
             Completion::Annotated(reply, result, receipt) => {

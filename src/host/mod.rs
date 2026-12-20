@@ -143,6 +143,9 @@ impl SubmissionOutcome {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HostObservation {
     pub observation_id: u64,
+    /// When the frame was captured, in the receiver's monotonic clock.
+    #[serde(skip, default = "tokio::time::Instant::now")]
+    pub captured_at: tokio::time::Instant,
     pub bounds: Rect,
     pub image: Vec<u8>,
     #[serde(default)]
@@ -188,4 +191,30 @@ pub trait Host: Send + Sync {
     fn resume(&self) -> BoxFuture<'_, Result<(), HostError>>;
     fn stop(&self) -> BoxFuture<'_, Result<(), HostError>>;
     fn reset_session(&self) -> BoxFuture<'_, Result<SessionResetOutcome, HostError>>;
+}
+
+/// Wall-clock milliseconds since the Unix epoch for a monotonic timestamp.
+pub(crate) fn wall_ms(instant: tokio::time::Instant) -> Option<u64> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    Some(now.saturating_sub(instant.elapsed().as_millis() as u64))
+}
+
+/// Map a wall-clock capture time from IPC to the receiver's clock. A missing
+/// value (an older daemon) falls back to the receive time.
+pub(crate) fn captured_at_from_wall_ms(captured_at_ms: Option<u64>) -> tokio::time::Instant {
+    let now = tokio::time::Instant::now();
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_millis() as u64);
+    let (Some(captured), Some(wall)) = (captured_at_ms, wall) else {
+        return now;
+    };
+    now.checked_sub(std::time::Duration::from_millis(
+        wall.saturating_sub(captured),
+    ))
+    .unwrap_or(now)
 }

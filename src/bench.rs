@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 use thiserror::Error;
 
 use crate::control::{Action, Envelope, GrantOwner, SessionState, Update};
+use crate::daemon::DaemonStatus;
 use crate::desktop::{CaptureRequest, DesktopBackend, DesktopError, NormPoint, Observation};
 use crate::host::{
     Assessment, Host, HostError, HostObservation, IpcHost, LocalHost, SubmissionOutcome,
@@ -620,24 +621,36 @@ fn gui_tasks() -> impl Iterator<Item = (&'static str, Action)> {
 /// publish an action frame and admit an OS-GUI-20 proposal.
 pub enum BenchSession<'a> {
     Observe(CaptureRequest),
-    /// Observe through the resident daemon without running the GUI script.
+    /// Sample through the resident daemon without running the GUI script. The
+    /// daemon hides and restores the HUD, and keeps the client's action frame.
     Passive(&'a IpcHost, CaptureRequest),
     Local(&'a LocalHost),
     Attached(&'a IpcHost, CaptureRequest),
 }
 
-async fn capture_through_host(
-    host: &dyn Host,
-    request: CaptureRequest,
-) -> Result<Observation, BenchError> {
+/// Whether a resident daemon must coordinate benchmark captures. Only a
+/// Windows daemon whose HUD keeps capture exclusion off hides the HUD around
+/// each capture. A daemon with capture exclusion on keeps the HUD out of
+/// captures by itself, and on other platforms a resident process may drive a
+/// different display.
+pub fn resident_coordinates_capture(status: &DaemonStatus) -> bool {
+    resident_capture_needed(status, cfg!(target_os = "windows"))
+}
+
+fn resident_capture_needed(status: &DaemonStatus, windows: bool) -> bool {
+    windows && status.capture_excluded == Some(false)
+}
+
+async fn decode_host_observation(observation: HostObservation) -> Result<Observation, BenchError> {
     let HostObservation {
         observation_id,
+        captured_at,
         bounds,
         image: bytes,
         monitors,
         active_window,
         pointer,
-    } = host.observe(request, None).await?;
+    } = observation;
     let frame = tokio::task::spawn_blocking(move || {
         image::load_from_memory(&bytes).map(|image| image.to_rgba8())
     })
@@ -654,7 +667,7 @@ async fn capture_through_host(
     })?;
     Ok(Observation {
         observation_id,
-        captured_at: tokio::time::Instant::now(),
+        captured_at,
         bounds,
         frame: Arc::new(frame),
         monitors,
@@ -667,8 +680,11 @@ impl BenchSession<'_> {
     async fn capture(&self, desktop: &dyn DesktopBackend) -> Result<Observation, BenchError> {
         match self {
             Self::Local(host) => Ok(host.capture(CaptureRequest::default(), None).await?),
-            Self::Attached(host, request) | Self::Passive(host, request) => {
-                capture_through_host(*host, request.clone()).await
+            Self::Attached(host, request) => {
+                decode_host_observation(host.observe(request.clone(), None).await?).await
+            }
+            Self::Passive(host, request) => {
+                decode_host_observation(host.bench_observe(request.clone()).await?).await
             }
             Self::Observe(request) => Ok(desktop.observe(request.clone()).await?),
         }
@@ -960,5 +976,32 @@ mod tests {
             assert!(matches!(sequence[2].1, Action::Circle { .. }));
             assert!(matches!(sequence[3].1, Action::Clear));
         }
+    }
+
+    fn daemon_status(capture_excluded: Option<bool>) -> DaemonStatus {
+        let mut value = json!({
+            "session": {
+                "state": "ready",
+                "session_id": "",
+                "generation_id": 0,
+                "scene_revision": 0,
+                "observation_id": null,
+                "next_seq": 0,
+                "review_id": null,
+            },
+            "grant_owner": null,
+        });
+        if let Some(excluded) = capture_excluded {
+            value["capture_excluded"] = json!(excluded);
+        }
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn resident_capture_is_scoped_to_windows_with_capture_exclusion_off() {
+        assert!(resident_capture_needed(&daemon_status(Some(false)), true));
+        assert!(!resident_capture_needed(&daemon_status(Some(true)), true));
+        assert!(!resident_capture_needed(&daemon_status(None), true));
+        assert!(!resident_capture_needed(&daemon_status(Some(false)), false));
     }
 }

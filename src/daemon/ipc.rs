@@ -46,6 +46,9 @@ pub enum IpcRequest {
         request: CaptureRequest,
         roi: Rect,
     },
+    /// Capture through the HUD owner for a benchmark. Unlike `Observe`, this
+    /// does not replace the client's or the session's current observation.
+    BenchCapture(CaptureRequest),
     Submit {
         envelope: Envelope,
         update: Update,
@@ -107,6 +110,9 @@ pub enum IpcResponse {
         observation_id: u64,
         bounds: Rect,
         image: Vec<u8>,
+        /// Wall-clock capture time in milliseconds since the Unix epoch.
+        #[serde(default)]
+        captured_at_ms: Option<u64>,
         #[serde(default)]
         monitors: Vec<MonitorInfo>,
         #[serde(default)]

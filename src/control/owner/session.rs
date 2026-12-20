@@ -317,7 +317,10 @@ impl Owner {
         if let Some((work, completion)) = drained {
             self.record_work(&work);
             // Withdrawal suppresses the tool response, not the grant holder's outcome.
-            if !matches!(completion, Completion::Observed(..)) {
+            if !matches!(
+                completion,
+                Completion::Observed(..) | Completion::BenchCaptured(..)
+            ) {
                 self.record_outcome(match interrupted {
                     ControlError::Blocked(Terminated) => CommandOutcome::Stopped,
                     ControlError::Model(ModelError::Cancelled) => CommandOutcome::Cancelled,
@@ -361,6 +364,9 @@ impl Owner {
                     }
                 }
                 Completion::Observed(reply, _) => {
+                    let _ = reply.send(Err(interrupted));
+                }
+                Completion::BenchCaptured(reply, _) => {
                     let _ = reply.send(Err(interrupted));
                 }
             }

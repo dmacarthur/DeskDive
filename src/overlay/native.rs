@@ -8,7 +8,7 @@ use crate::{
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -145,6 +145,7 @@ struct Shared {
     feedback: Arc<Mutex<FeedbackInbox>>,
     trail: Arc<Mutex<MotionTrail>>,
     diagnostics: Arc<Mutex<Option<(f32, CaptureStrategy)>>>,
+    capture_excluded: Arc<AtomicBool>,
 }
 
 pub struct NativeOverlay {
@@ -229,6 +230,11 @@ impl NativeOverlay {
                 let supports_confirmation = windows.supports_confirmation();
                 let wake_pending = worker_state.wake_pending.clone();
                 let mut hud = Hud::with_options(windows, sink.clone(), options, worker_state);
+                if let Ok(excluded) = hud.windows.capture_excluded() {
+                    hud.shared
+                        .capture_excluded
+                        .store(excluded, Ordering::Release);
+                }
                 if let Err(e) = platform::install(&mut hud.windows, weak.clone(), waker.clone()) {
                     let _ = ready.send(Err(e));
                     return;
@@ -470,6 +476,9 @@ impl Overlay for NativeOverlay {
     }
     fn hud_diagnostics(&self) -> Option<(f32, CaptureStrategy)> {
         *self.shared.diagnostics.lock().unwrap()
+    }
+    fn capture_excluded(&self) -> bool {
+        self.shared.capture_excluded.load(Ordering::Acquire)
     }
     fn events(&self) -> BoxStream<'static, ResultOf<OverlayEvent>> {
         self.events.stream()

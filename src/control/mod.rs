@@ -537,6 +537,7 @@ enum Control {
 
 enum Request {
     Observe(CaptureRequest, Option<Rect>, Reply<Observation>),
+    BenchCapture(CaptureRequest, Reply<Observation>),
     Submit(
         Instant,
         Option<GrantOwner>,
@@ -660,6 +661,15 @@ impl ControlHandle {
             Request::Observe(request, Some(roi), tx)
         })
         .await
+    }
+
+    /// Capture through the HUD owner for a benchmark. The frame is not
+    /// published as the client's or the session's current observation.
+    pub async fn bench_capture(
+        &self,
+        request: CaptureRequest,
+    ) -> Result<Observation, ControlError> {
+        ask(&self.requests, |tx| Request::BenchCapture(request, tx)).await
     }
 
     /// Compatibility entry point: acknowledge a prompt once its stream opens.
