@@ -57,6 +57,10 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "FACTOR", value_parser = hud_scale)]
     pub hud_scale: Option<f32>,
 
+    /// Disable Windows capture exclusion on the HUD (useful with remote desktop viewers such as Splashtop).
+    #[arg(long, global = true)]
+    pub no_capture_exclusion: bool,
+
     /// Display server to use. Normally detected automatically.
     #[cfg(target_os = "linux")]
     #[arg(long, global = true, value_name = "wayland|x11")]
@@ -210,6 +214,7 @@ impl Cli {
                 .or_else(|| ui.locale.as_deref().and_then(Locale::from_tag))
                 .unwrap_or_else(Locale::detect_system),
             monitor_id: config.control.monitor_id.clone(),
+            capture_exclusion: ui.capture_exclusion && !self.no_capture_exclusion,
         }
     }
 }

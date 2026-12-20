@@ -174,7 +174,14 @@ impl NativeOverlay {
     }
 
     pub fn with_options(options: HudOptions) -> ResultOf<Self> {
-        Self::start(Windows::new, options)
+        #[cfg(target_os = "windows")]
+        let create = {
+            let capture_exclusion = options.capture_exclusion;
+            move || Windows::with_capture_exclusion(capture_exclusion)
+        };
+        #[cfg(not(target_os = "windows"))]
+        let create = Windows::new;
+        Self::start(create, options)
     }
 
     #[cfg(all(target_os = "linux", feature = "wayland"))]

@@ -26,6 +26,9 @@ action_block_enabled = false
 [ui]
 locale = "en"
 hud_scale = 1.0
+# Windows only: set false to keep the HUD visible to remote desktop viewers
+# such as Splashtop. DeskDive then hides the HUD during its own captures.
+capture_exclusion = true
 
 # --- Optional provider templates (uncomment and select in [routing]) ---
 

@@ -89,8 +89,9 @@ Under `[ui]`:
 - `hud_style`: `"pill"`, `"companion"`, `"tray_only"`
 - `hud_anchor`: `"top_left"`, `"top_right"`, `"middle_left"`, `"middle_right"`, `"bottom_left"`, `"bottom_right"`
 - `hud_scale`: `0.5` to `3.0`
+- `capture_exclusion`: `true` (default) or `false`. Windows only. With `false`, the HUD windows do not use Windows capture exclusion (`WDA_EXCLUDEFROMCAPTURE`), so remote desktop viewers such as Splashtop can show the HUD and its annotations. DeskDive then hides the HUD while it captures the screen for itself.
 
-These preferences can be changed persistently in `deskdive ui` (`4 System`) or by editing `deskdive.toml`, and temporarily overridden per command via `--locale`, `--hud-style`, `--hud-anchor`, `--hud-scale`, and `--skin`.
+These preferences can be changed persistently in `deskdive ui` (`4 System`) or by editing `deskdive.toml`, and temporarily overridden per command via `--locale`, `--hud-style`, `--hud-anchor`, `--hud-scale`, `--skin`, and `--no-capture-exclusion` (accepted on all platforms; takes effect on Windows).
 
 ## Optional local recording, watch, EOT, and provider timeouts
 

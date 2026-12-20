@@ -394,7 +394,7 @@ pub(super) struct Windows {
 }
 
 impl Windows {
-    pub(super) fn new() -> Result<Self, OverlayError> {
+    pub(super) fn with_capture_exclusion(capture_exclusion: bool) -> Result<Self, OverlayError> {
         let pixels = PhysicalPixels::enter().map_err(backend)?;
         unsafe {
             let class = WNDCLASSW {
@@ -419,9 +419,10 @@ impl Windows {
                 return Err(backend(io::Error::last_os_error()));
             }
         }
-        let excluded = exclude_from_capture(canvas.hwnd)
-            & exclude_from_capture(pill.hwnd)
-            & exclude_from_capture(panel.hwnd);
+        let excluded = capture_exclusion
+            && (exclude_from_capture(canvas.hwnd)
+                & exclude_from_capture(pill.hwnd)
+                & exclude_from_capture(panel.hwnd));
         PENDING.with_borrow_mut(|s| {
             s.pill = pill.hwnd;
             s.panel = panel.hwnd;
@@ -682,7 +683,7 @@ mod tests {
 
     #[test]
     fn mouse_up_finishes_drag_before_capture_change() {
-        let windows = Windows::new().unwrap();
+        let windows = Windows::with_capture_exclusion(true).unwrap();
         let hwnd = windows.pill.hwnd;
         unsafe {
             SetCapture(hwnd);
@@ -707,5 +708,18 @@ mod tests {
         assert!(matches!(state.inputs.as_slice(), [
             UiInput::Text(a), UiInput::Text(b), UiInput::Backspace, UiInput::Enter, UiInput::Escape
         ] if a == "字" && b == "🌊"));
+    }
+
+    #[test]
+    fn capture_exclusion_opt_out_keeps_wda_none_and_hides_for_capture() {
+        let windows = Windows::with_capture_exclusion(false).unwrap();
+        assert!(!windows.capture_excluded().unwrap());
+        assert_eq!(windows.capture_strategy().unwrap(), CaptureStrategy::Hide);
+        for hwnd in [windows.canvas.hwnd, windows.pill.hwnd, windows.panel.hwnd] {
+            let mut affinity = u32::MAX;
+            let ok = unsafe { GetWindowDisplayAffinity(hwnd, &mut affinity) };
+            assert_ne!(ok, 0, "GetWindowDisplayAffinity failed");
+            assert_eq!(affinity, WDA_NONE);
+        }
     }
 }

@@ -691,3 +691,29 @@ fn generic_protocols_require_explicit_model_while_legacy_v03_migrates() {
     let app = AppConfig::from_toml_str(&migrated.toml).unwrap();
     assert_eq!(app.providers["local"].model.as_deref(), Some("qwen3:8b"));
 }
+
+#[test]
+fn ui_capture_exclusion_defaults_true_and_respects_config_and_cli_opt_out() {
+    use clap::Parser;
+    use deskdive::cli::Cli;
+
+    let default_cfg = AppConfig::from_toml_str("version = 1\n[routing]\n").unwrap();
+    assert!(default_cfg.ui.capture_exclusion);
+    let default_cli = Cli::try_parse_from(["deskdive", "mcp"]).unwrap();
+    assert!(default_cli.hud_options(&default_cfg).capture_exclusion);
+
+    let disabled_cfg =
+        AppConfig::from_toml_str("version = 1\n[routing]\n[ui]\ncapture_exclusion = false\n")
+            .unwrap();
+    assert!(!disabled_cfg.ui.capture_exclusion);
+    assert!(!default_cli.hud_options(&disabled_cfg).capture_exclusion);
+
+    for argv in [
+        ["deskdive", "--no-capture-exclusion", "mcp"],
+        ["deskdive", "mcp", "--no-capture-exclusion"],
+    ] {
+        let cli = Cli::try_parse_from(argv).unwrap();
+        assert!(cli.no_capture_exclusion);
+        assert!(!cli.hud_options(&default_cfg).capture_exclusion);
+    }
+}

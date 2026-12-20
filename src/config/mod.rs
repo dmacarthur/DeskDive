@@ -287,7 +287,7 @@ pub enum HudStyle {
     TrayOnly,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiSettings {
     pub locale: Option<String>,
@@ -297,6 +297,22 @@ pub struct UiSettings {
     pub hud_anchor: HudAnchor,
     pub hud_style: HudStyle,
     pub onboarding_completed: bool,
+    pub capture_exclusion: bool,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            locale: None,
+            hud_scale: None,
+            skin: SkinId::default(),
+            motion_trail: false,
+            hud_anchor: HudAnchor::default(),
+            hud_style: HudStyle::default(),
+            onboarding_completed: false,
+            capture_exclusion: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
